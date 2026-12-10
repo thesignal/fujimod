@@ -1488,6 +1488,9 @@ pub struct Body {
     /// numbers them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub storage_slots: Vec<StorageSlot>,
+    /// Storage resources and physical RAM ranges that survive loss of power.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub durable_media: Vec<DurableMedium>,
     /// Physical control-bus devices installed in this body.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub control_bus_chips: Vec<ControlBusChip>,
@@ -1562,6 +1565,27 @@ impl Body {
                     self.id
                 ));
             }
+        }
+        let mut durable_resources = Vec::new();
+        let mut retained_ram = Vec::new();
+        for medium in &self.durable_media {
+            match medium {
+                DurableMedium::Card { resource } | DurableMedium::Nand { resource } => {
+                    durable_resources.push(resource.as_str());
+                }
+                DurableMedium::Ram { base, bytes } => {
+                    let end = base
+                        .checked_add(*bytes)
+                        .filter(|end| end > base)
+                        .ok_or("invalid retained RAM range")?;
+                    retained_ram.push((*base, end));
+                }
+            }
+        }
+        unique_ids(durable_resources, "durable resource")?;
+        retained_ram.sort_unstable();
+        if retained_ram.windows(2).any(|pair| pair[0].1 > pair[1].0) {
+            return Err(format!("body {} has overlapping retained RAM", self.id));
         }
         unique_ids(self.parts.iter().map(String::as_str), "body part")?;
         unique_ids(
@@ -1679,6 +1703,24 @@ pub struct BodyRamRegion {
     pub bytes: u64,
     /// Memory type exposed by the body.
     pub kind: MemoryKind,
+}
+
+/// A storage resource or RAM range that survives loss of power.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub enum DurableMedium {
+    /// External card slot. A run may omit its controller.
+    Card { resource: String },
+    /// Internal NAND.
+    Nand { resource: String },
+    /// Retained physical RAM range, including any bytes outside CPU mappings.
+    Ram { base: u64, bytes: u64 },
 }
 
 /// NAND geometry installed in a camera body or storage part.
@@ -5789,6 +5831,7 @@ mod layout_tests {
             power_control: None,
             card_slot: None,
             storage_slots: Vec::new(),
+            durable_media: Vec::new(),
             control_bus_chips: vec![],
             connections: vec![],
             parts: vec![],

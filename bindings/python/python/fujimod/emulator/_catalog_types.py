@@ -1115,6 +1115,7 @@ Body = TypedDict(
         "control_bus_chips": NotRequired["list[ControlBusChip]"],
         "display": NotRequired["DisplayAssembly | None"],
         "dram_bytes": NotRequired["int | None"],
+        "durable_media": NotRequired["list[DurableMedium]"],
         "hardware": NotRequired["BodyHardware | None"],
         "id": Required["str"],
         "lens": NotRequired["LensAssembly | None"],
@@ -2782,6 +2783,27 @@ class DmaMapping(TypedDict, total=False):
     permissions: Required[int]
     physical: Required[int]
     size: Required[RegionSize]
+
+
+type DurableMedium = (
+    DurableMediumVariant0 | DurableMediumVariant1 | DurableMediumVariant2
+)
+
+
+class DurableMediumVariant0(TypedDict, total=False):
+    kind: Required[Literal["card"]]
+    resource: Required[str]
+
+
+class DurableMediumVariant1(TypedDict, total=False):
+    kind: Required[Literal["nand"]]
+    resource: Required[str]
+
+
+class DurableMediumVariant2(TypedDict, total=False):
+    base: Required[int]
+    bytes: Required[int]
+    kind: Required[Literal["ram"]]
 
 
 class EarlyBootConstants(TypedDict, total=False):

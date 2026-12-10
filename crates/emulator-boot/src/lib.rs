@@ -31,7 +31,7 @@ pub mod xp5_rec;
 pub mod xpp;
 
 pub use firmware_file::FirmwareFile;
-use fujimod_catalog::reference::PartModel;
+use fujimod_catalog::reference::{DurableMedium, PartModel};
 use fujimod_catalog_assets::Content;
 use fujimod_catalog_configuration::{
     Exr2RunInputs, RunCpuBackend, RunExecution, RunInputs, RunPurpose, RunScene, RunStart,
@@ -44,7 +44,10 @@ use fujimod_emulator::board::{
 use fujimod_emulator_cpu::arm::Coprocessor;
 use fujimod_emulator_exr2_plan::{MemoryChoices, Plan, RefuseAdapters};
 use fujimod_emulator_preparation as preparation;
-use fujimod_emulator_session::Session;
+use fujimod_emulator_session::{
+    Session, durable,
+    power_cycle::{ColdBoot, PowerCycle},
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
@@ -1634,7 +1637,7 @@ struct RestartBuilder {
     inputs: InputBytes,
     mode: Mode,
 }
-impl fujimod_emulator_session::power_cycle::ColdBoot for RestartBuilder {
+impl ColdBoot for RestartBuilder {
     fn build(&mut self, tick: u64, counts: Vec<u64>, packet: [u8; 16]) -> Result<Session, String> {
         open_prepared_epoch(
             self.prepared.duplicate()?,
@@ -1643,6 +1646,31 @@ impl fujimod_emulator_session::power_cycle::ColdBoot for RestartBuilder {
             Some((tick, counts, packet)),
         )
     }
+}
+
+fn catalog_power_cycle(
+    session: &Session,
+    supply: String,
+    declared: &[DurableMedium],
+    builder: Box<dyn ColdBoot>,
+) -> Result<PowerCycle, String> {
+    let mut spec = durable::Spec::default();
+    let mut ram = Vec::new();
+    for medium in declared {
+        match medium {
+            DurableMedium::Card { resource } => {
+                if session.contacts.contains_key(resource) {
+                    spec.cards.push(resource.clone());
+                }
+            }
+            DurableMedium::Nand { resource } => spec.nands.push(resource.clone()),
+            DurableMedium::Ram { base, bytes } => {
+                let bytes = usize::try_from(*bytes).map_err(|_| "retained RAM is too large")?;
+                ram.push((*base, bytes));
+            }
+        }
+    }
+    Ok(PowerCycle::new(supply, spec, builder).with_retained_ram(ram))
 }
 
 /// Construct an unexecuted strict board from a prepared run and byte inputs.
@@ -1667,18 +1695,16 @@ fn open_prepared_mode(
     };
     let mut session = open_prepared_epoch(prepared, inputs, mode, None)?;
     if let Some(builder) = cycle {
-        let media = fujimod_emulator_session::durable::Spec {
-            cards: session.contacts.keys().cloned().collect(),
-            nands: vec!["nand".into()],
-        };
-        session.configure_power_cycle(
-            fujimod_emulator_session::power_cycle::PowerCycle::new(
-                "clocks".into(),
-                media,
-                Box::new(builder),
-            )
-            .with_logic_inputs(vec!["usb_cable".into()]),
-        )?;
+        let media = builder
+            .prepared
+            .resolved
+            .reference
+            .body
+            .durable_media
+            .clone();
+        let cycle = catalog_power_cycle(&session, "clocks".into(), &media, Box::new(builder))?
+            .with_logic_inputs(vec!["usb_cable".into()]);
+        session.configure_power_cycle(cycle)?;
     }
     Ok(session)
 }

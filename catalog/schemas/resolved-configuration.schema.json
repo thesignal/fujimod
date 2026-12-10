@@ -4707,6 +4707,13 @@
             "null"
           ]
         },
+        "durable_media": {
+          "description": "Storage resources and physical RAM ranges that survive loss of power.",
+          "items": {
+            "$ref": "#/$defs/DurableMedium"
+          },
+          "type": "array"
+        },
         "hardware": {
           "anyOf": [
             {
@@ -12525,6 +12532,73 @@
         "permissions"
       ],
       "type": "object"
+    },
+    "DurableMedium": {
+      "description": "A storage resource or RAM range that survives loss of power.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "External card slot. A run may omit its controller.",
+          "properties": {
+            "kind": {
+              "const": "card",
+              "type": "string"
+            },
+            "resource": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "resource"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Internal NAND.",
+          "properties": {
+            "kind": {
+              "const": "nand",
+              "type": "string"
+            },
+            "resource": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "resource"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Retained physical RAM range, including any bytes outside CPU mappings.",
+          "properties": {
+            "base": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "ram",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "base",
+            "bytes"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "EarlyBootConstants": {
       "additionalProperties": false,
