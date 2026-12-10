@@ -1703,7 +1703,8 @@ fn open_prepared_mode(
             .durable_media
             .clone();
         let cycle = catalog_power_cycle(&session, "clocks".into(), &media, Box::new(builder))?
-            .with_logic_inputs(vec!["usb_cable".into()]);
+            .with_logic_inputs(vec!["usb_cable".into()])
+            .with_switch("power_switch".into(), "ON".into());
         session.configure_power_cycle(cycle)?;
     }
     Ok(session)

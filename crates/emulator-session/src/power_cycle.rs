@@ -1,4 +1,4 @@
-//! Session-owned cold reconstruction after a modeled supply-off alarm.
+//! Session-owned cold reconstruction after loss of the modeled supply.
 use crate::{Session, durable};
 use fujimod_emulator_devices::supply::Supply;
 
@@ -21,6 +21,7 @@ pub struct PowerCycle {
     builder: Box<dyn ColdBoot>,
     retained: Option<durable::Media>,
     ram: Vec<(u64, usize)>,
+    switch: Option<(String, String)>,
 }
 impl PowerCycle {
     pub fn new(supply: String, media: durable::Spec, builder: Box<dyn ColdBoot>) -> Self {
@@ -31,6 +32,7 @@ impl PowerCycle {
             builder,
             retained: None,
             ram: Vec::new(),
+            switch: None,
         }
     }
     /// Retain declared physical RAM ranges across reconstructed epochs.
@@ -43,11 +45,34 @@ impl PowerCycle {
         self.logic_inputs = inputs;
         self
     }
+    /// Name the panel control and the position that closes the power switch.
+    pub fn with_switch(mut self, control: String, on: String) -> Self {
+        self.switch = Some((control, on));
+        self
+    }
+    pub(crate) fn handles_switch(&self, id: &str) -> bool {
+        self.switch
+            .as_ref()
+            .is_some_and(|(control, _)| control == id)
+    }
     pub(crate) fn clear_retained(&mut self) {
         self.retained = None;
     }
 }
 impl Session {
+    pub(crate) fn forward_power_switch(&self, id: &str, position: &str) -> Result<bool, String> {
+        if let Some(cycle) = &self.power_cycle
+            && let Some((control, on)) = &cycle.switch
+            && control == id
+        {
+            let power = self.resources.power_supply(&cycle.supply)?;
+            let mut power = power.lock().map_err(|_| "power supply poisoned")?;
+            power.switch(self.board.now(), position == on)?;
+            return Ok(self.board.is_powered_off() && power.supply() == Supply::Wake);
+        }
+        Ok(false)
+    }
+
     /// Install the board-specific cold constructor before the first instruction.
     pub fn configure_power_cycle(&mut self, cycle: PowerCycle) -> Result<(), String> {
         if self.power_cycle.is_some() || !self.board.epoch_is_unexecuted() {
@@ -89,15 +114,22 @@ impl Session {
             if supply != Supply::Off && supply != Supply::Wake {
                 return Err("board and power supply state disagree".into());
             }
-            let target = if supply == Supply::Wake {
-                self.board.now()
-            } else {
-                match (due, until) {
-                    (Some(a), Some(b)) => a.min(b),
-                    (Some(a), None) => a,
-                    (None, Some(b)) => b,
-                    (None, None) => return Ok(false),
-                }
+            let scheduled = cycle.switch.as_ref().and_then(|(control, on)| {
+                self.contact_driver
+                    .as_ref()?
+                    .scheduled_power_on(control, on)
+                    .map(|at| at.max(self.board.now()))
+            });
+            let Some(target) = [
+                (supply == Supply::Wake).then(|| self.board.now()),
+                due,
+                until,
+                scheduled,
+            ]
+            .into_iter()
+            .flatten()
+            .min() else {
+                return Ok(false);
             };
             if target < self.board.now() {
                 return Err("wake boundary moved backward".into());
@@ -106,6 +138,20 @@ impl Session {
             let retained = {
                 let mut state = power.lock().map_err(|_| "power supply poisoned")?;
                 state.advance(target)?;
+                if scheduled == Some(target)
+                    && let Some((control, on)) = &cycle.switch
+                {
+                    let panel = self
+                        .controls
+                        .as_ref()
+                        .ok_or("power switch panel is absent")?;
+                    let next_panel = panel.transition(control, on)?;
+                    state.switch(target, true)?;
+                    self.controls = Some(next_panel);
+                    if let Some(driver) = &mut self.contact_driver {
+                        driver.complete_power_on(control, on);
+                    }
+                }
                 if state.supply() != Supply::Wake {
                     return Ok(false);
                 }
@@ -172,6 +218,24 @@ impl Session {
                 .apply(&mut next, &cycle.media)?;
             for (name, high) in inputs {
                 next.logic_input(&name, high)?;
+            }
+            if let Some(panel) = &self.controls {
+                let mut positions = self.initial_positions.clone();
+                if let Some(driver) = &self.contact_driver {
+                    positions.extend(driver.persistent_positions(self));
+                }
+                if let Some((control, _)) = &cycle.switch
+                    && let Some(position) = panel.positions().get(control)
+                {
+                    positions.insert(control.clone(), position.clone());
+                }
+                next.set_initial_control_positions(positions)?;
+                if next.controls.is_none() {
+                    next.configure_controls(panel.spec().clone())?;
+                }
+                if let Some(driver) = &self.contact_driver {
+                    driver.reinstall(&mut next)?;
+                }
             }
             cycle.retained = None;
             *self = next;

@@ -352,6 +352,43 @@ impl Driver {
             })
             .unwrap_or_default()
     }
+    pub(crate) fn scheduled_power_on(&self, control: &str, on: &str) -> Option<u64> {
+        self.scheduled
+            .iter()
+            .find(|due| due.is_position(control, on))
+            .map(|due| due.at)
+    }
+
+    pub(crate) fn complete_power_on(&mut self, control: &str, on: &str) {
+        if let Some(index) = self
+            .scheduled
+            .iter()
+            .position(|due| due.is_position(control, on))
+        {
+            self.scheduled.drain(..=index);
+            self.completed += 1;
+        }
+    }
+
+    pub(crate) fn reinstall(&self, session: &mut Session) -> Result<(), String> {
+        if session.contact_driver.is_none() {
+            session.configure_contact_driver(self.spec.clone())?;
+        }
+        let wake_tick = session.board.now();
+        let next = session
+            .contact_driver
+            .as_mut()
+            .ok_or("contact driver is absent")?;
+        next.scheduled = self
+            .scheduled
+            .iter()
+            .filter(|due| due.at >= wake_tick)
+            .cloned()
+            .collect();
+        next.completed = self.completed;
+        next.watched = self.watched;
+        Ok(())
+    }
     /// The panel control a catalog hold id names.
     pub fn hold_control(&self, id: &str) -> Result<String, String> {
         Ok(self.actuator(id)?.id.clone())
@@ -634,6 +671,12 @@ impl Driver {
     }
     pub fn fingerprint(&self) -> Result<serde_json::Value, String> {
         serde_json::to_value(self).map_err(|e| e.to_string())
+    }
+}
+
+impl Due {
+    fn is_position(&self, control: &str, wanted: &str) -> bool {
+        matches!(&self.input, Scheduled::Position { id, position } if id == control && position == wanted)
     }
 }
 impl Session {

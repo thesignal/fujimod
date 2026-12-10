@@ -150,6 +150,18 @@ impl PowerSupply for WakeAlarm {
     fn retained(&self) -> Option<&[u8]> {
         self.packet.as_ref().map(|packet| packet.as_slice())
     }
+
+    fn switch(&mut self, at: u64, on: bool) -> Result<(), String> {
+        // The clock output delivers supply-hold deadlines while powered.
+        if self.supply == Supply::On {
+            return Ok(());
+        }
+        self.advance(at)?;
+        if on && self.supply == Supply::Off {
+            self.supply = Supply::Wake;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
