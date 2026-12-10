@@ -1481,6 +1481,9 @@ pub struct Body {
     /// Optional power-controller endpoint and its body-specific wiring.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub power_control: Option<PowerControlAssembly>,
+    /// The power supply and external inputs used for cold reconstruction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power_supply: Option<PowerSupplyBinding>,
     /// Optional removable-card slot and its body-specific contacts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card_slot: Option<CardSlotAssembly>,
@@ -1583,6 +1586,20 @@ impl Body {
             }
         }
         unique_ids(durable_resources, "durable resource")?;
+        if let Some(supply) = &self.power_supply {
+            validate_id(&supply.resource)?;
+            if let Some(clock) = &supply.hold_clock {
+                validate_id(clock)?;
+            }
+            unique_ids(
+                supply.logic_inputs.iter().map(String::as_str),
+                "retained logic input",
+            )?;
+            if let Some(switch) = &supply.switch {
+                validate_id(&switch.control)?;
+                validate_id(&switch.on)?;
+            }
+        }
         retained_ram.sort_unstable();
         if retained_ram.windows(2).any(|pair| pair[0].1 > pair[1].0) {
             return Err(format!("body {} has overlapping retained RAM", self.id));
@@ -1703,6 +1720,40 @@ pub struct BodyRamRegion {
     pub bytes: u64,
     /// Memory type exposed by the body.
     pub kind: MemoryKind,
+}
+
+/// A constructed supply and the external inputs that cross a cold boot.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct PowerSupplyBinding {
+    pub resource: String,
+    /// Connect a switch-wake supply to this EXR II clock's supply-hold output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold_clock: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switch: Option<PowerSwitchBinding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub logic_inputs: Vec<String>,
+}
+
+/// The physical control and position connected to the supply's wake input.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct PowerSwitchBinding {
+    pub control: String,
+    pub on: String,
 }
 
 /// A storage resource or RAM range that survives loss of power.
@@ -5829,6 +5880,7 @@ mod layout_tests {
             display: None,
             microcontroller: None,
             power_control: None,
+            power_supply: None,
             card_slot: None,
             storage_slots: Vec::new(),
             durable_media: Vec::new(),

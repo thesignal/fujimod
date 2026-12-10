@@ -3,33 +3,47 @@ use crate::{Session, durable};
 use fujimod_emulator_devices::supply::Supply;
 
 /// Rebuild the same checked board with fresh processors and devices. The
-/// supplied packet belongs to the external power controller and the epoch
+/// supplied state belongs to the external power controller and the epoch
 /// counters belong to the host timeline, not to the fresh processors.
-pub trait ColdBoot {
+pub trait ColdBoot<Retained = [u8; 16]> {
     fn build(
         &mut self,
         tick: u64,
         instructions: Vec<u64>,
-        packet: [u8; 16],
+        retained: Retained,
     ) -> Result<Session, String>;
 }
+
+type BuildEpoch = dyn FnMut(u64, Vec<u64>, &[u8]) -> Result<Session, String>;
 
 pub struct PowerCycle {
     supply: String,
     media: durable::Spec,
     logic_inputs: Vec<String>,
-    builder: Box<dyn ColdBoot>,
+    build_epoch: Box<BuildEpoch>,
     retained: Option<durable::Media>,
     ram: Vec<(u64, usize)>,
     switch: Option<(String, String)>,
 }
 impl PowerCycle {
-    pub fn new(supply: String, media: durable::Spec, builder: Box<dyn ColdBoot>) -> Self {
+    pub fn new<Retained>(
+        supply: String,
+        media: durable::Spec,
+        mut builder: Box<dyn ColdBoot<Retained>>,
+    ) -> Self
+    where
+        Retained: for<'a> TryFrom<&'a [u8]> + 'static,
+    {
+        let build_epoch = move |tick, counts, bytes: &[u8]| {
+            let retained = Retained::try_from(bytes)
+                .map_err(|_| "power supply state does not match the cold constructor")?;
+            builder.build(tick, counts, retained)
+        };
         Self {
             supply,
             media,
             logic_inputs: Vec::new(),
-            builder,
+            build_epoch: Box::new(build_epoch),
             retained: None,
             ram: Vec::new(),
             switch: None,
@@ -166,11 +180,7 @@ impl Session {
                 .iter()
                 .map(|name| Ok((name.clone(), self.resources.logic_level(name)?.high())))
                 .collect::<Result<Vec<_>, String>>()?;
-            let packet = retained
-                .as_slice()
-                .try_into()
-                .map_err(|_| "invalid cold constructor packet length")?;
-            let mut next = cycle.builder.build(target, counts.clone(), packet)?;
+            let mut next = (cycle.build_epoch)(target, counts.clone(), &retained)?;
             if next.power_cycle.is_some()
                 || next.board.now() != target
                 || next.board.instruction_counts() != counts

@@ -18,3 +18,44 @@ pub trait PowerSupply: Send {
         Err("power switch is not connected to the supply".into())
     }
 }
+
+/// A supply with a guest-controlled hold and a switch wake input.
+/// The device that reads the hold calls `drop_supply` at its deadline.
+pub struct SwitchSupply(Supply);
+
+impl Default for SwitchSupply {
+    fn default() -> Self {
+        Self(Supply::On)
+    }
+}
+
+impl SwitchSupply {
+    pub fn drop_supply(&mut self) {
+        self.0 = Supply::Off;
+    }
+}
+
+impl PowerSupply for SwitchSupply {
+    fn supply(&self) -> Supply {
+        self.0
+    }
+
+    fn next_deadline(&self) -> Option<u64> {
+        None
+    }
+
+    fn advance(&mut self, _at: u64) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn retained(&self) -> Option<&[u8]> {
+        Some(&[])
+    }
+
+    fn switch(&mut self, _at: u64, on: bool) -> Result<(), String> {
+        if on && self.0 == Supply::Off {
+            self.0 = Supply::Wake;
+        }
+        Ok(())
+    }
+}

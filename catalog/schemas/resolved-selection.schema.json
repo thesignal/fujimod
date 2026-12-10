@@ -4676,6 +4676,17 @@
           ],
           "description": "The byte this body's DRAM holds at power-on, when a camera measured a\nvalue that differs from its processor's DRAM region."
         },
+        "power_supply": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PowerSupplyBinding"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The power supply and external inputs used for cold reconstruction."
+        },
         "ram_regions": {
           "description": "Body-mapped RAM extents when the board exposes a non-default memory map.",
           "items": {
@@ -25641,6 +25652,59 @@
         "result_register",
         "accept_mask",
         "accept_value"
+      ],
+      "type": "object"
+    },
+    "PowerSupplyBinding": {
+      "additionalProperties": false,
+      "description": "A constructed supply and the external inputs that cross a cold boot.",
+      "properties": {
+        "hold_clock": {
+          "description": "Connect a switch-wake supply to this EXR II clock's supply-hold output.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "logic_inputs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "resource": {
+          "type": "string"
+        },
+        "switch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PowerSwitchBinding"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "resource"
+      ],
+      "type": "object"
+    },
+    "PowerSwitchBinding": {
+      "additionalProperties": false,
+      "description": "The physical control and position connected to the supply's wake input.",
+      "properties": {
+        "control": {
+          "type": "string"
+        },
+        "on": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "control",
+        "on"
       ],
       "type": "object"
     },

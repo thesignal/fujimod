@@ -1066,6 +1066,7 @@ mod tests {
             display: None,
             microcontroller: None,
             power_control: None,
+            power_supply: None,
             card_slot: None,
             storage_slots: Vec::new(),
             durable_media: Vec::new(),

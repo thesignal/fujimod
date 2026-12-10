@@ -4439,6 +4439,14 @@
     "part_id": "x70-image-sensor",
     "connection_id": "sensor-input"
   },
+  "power_supply": {
+    "resource": "main_supply",
+    "hold_clock": "clocks",
+    "switch": {
+      "control": "power_switch",
+      "on": "ON"
+    }
+  },
   "card_slot": {
     "part_id": "sd-card",
     "connection_id": "sd-card-slot",

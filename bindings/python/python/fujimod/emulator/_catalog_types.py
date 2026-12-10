@@ -1124,6 +1124,7 @@ Body = TypedDict(
         "parts": NotRequired["list[str]"],
         "power_control": NotRequired["PowerControlAssembly | None"],
         "power_on_ram_fill": NotRequired["PowerOnFill | None"],
+        "power_supply": NotRequired["PowerSupplyBinding | None"],
         "ram_regions": NotRequired["list[BodyRamRegion]"],
         "schema": Required["int"],
         "sensor": NotRequired["SensorAssembly | None"],
@@ -5453,6 +5454,18 @@ class PowerPortDetection(TypedDict, total=False):
     request_register: Required[int]
     request_value: Required[int]
     result_register: Required[int]
+
+
+class PowerSupplyBinding(TypedDict, total=False):
+    hold_clock: NotRequired[str | None]
+    logic_inputs: NotRequired[list[str]]
+    resource: Required[str]
+    switch: NotRequired[PowerSwitchBinding | None]
+
+
+class PowerSwitchBinding(TypedDict, total=False):
+    control: Required[str]
+    on: Required[str]
 
 
 type ProcessorArchitecture = Literal["arm32", "aarch64"]

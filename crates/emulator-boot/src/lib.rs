@@ -31,7 +31,7 @@ pub mod xp5_rec;
 pub mod xpp;
 
 pub use firmware_file::FirmwareFile;
-use fujimod_catalog::reference::{DurableMedium, PartModel};
+use fujimod_catalog::reference::{DurableMedium, PartModel, PowerSupplyBinding};
 use fujimod_catalog_assets::Content;
 use fujimod_catalog_configuration::{
     Exr2RunInputs, RunCpuBackend, RunExecution, RunInputs, RunPurpose, RunScene, RunStart,
@@ -1637,22 +1637,22 @@ struct RestartBuilder {
     inputs: InputBytes,
     mode: Mode,
 }
-impl ColdBoot for RestartBuilder {
-    fn build(&mut self, tick: u64, counts: Vec<u64>, packet: [u8; 16]) -> Result<Session, String> {
+impl ColdBoot<Vec<u8>> for RestartBuilder {
+    fn build(&mut self, tick: u64, counts: Vec<u64>, retained: Vec<u8>) -> Result<Session, String> {
         open_prepared_epoch(
             self.prepared.duplicate()?,
             self.inputs.clone(),
             self.mode,
-            Some((tick, counts, packet)),
+            Some((tick, counts, retained)),
         )
     }
 }
 
 fn catalog_power_cycle(
     session: &Session,
-    supply: String,
+    supply: PowerSupplyBinding,
     declared: &[DurableMedium],
-    builder: Box<dyn ColdBoot>,
+    builder: Box<dyn ColdBoot<Vec<u8>>>,
 ) -> Result<PowerCycle, String> {
     let mut spec = durable::Spec::default();
     let mut ram = Vec::new();
@@ -1670,7 +1670,13 @@ fn catalog_power_cycle(
             }
         }
     }
-    Ok(PowerCycle::new(supply, spec, builder).with_retained_ram(ram))
+    let mut cycle = PowerCycle::new(supply.resource, spec, builder)
+        .with_retained_ram(ram)
+        .with_logic_inputs(supply.logic_inputs);
+    if let Some(switch) = supply.switch {
+        cycle = cycle.with_switch(switch.control, switch.on);
+    }
+    Ok(cycle)
 }
 
 /// Construct an unexecuted strict board from a prepared run and byte inputs.
@@ -1684,29 +1690,23 @@ fn open_prepared_mode(
     inputs: InputBytes,
     mode: Mode,
 ) -> Result<Session, String> {
-    let cycle = if prepared.resolved.reference.firmware.id == "x70-110" {
-        Some(RestartBuilder {
-            prepared: prepared.duplicate()?,
-            inputs: inputs.clone(),
-            mode,
-        })
-    } else {
-        None
+    let body = &prepared.resolved.reference.body;
+    let Some(supply) = body
+        .power_supply
+        .clone()
+        .filter(|_| !body.durable_media.is_empty())
+    else {
+        return open_prepared_epoch(prepared, inputs, mode, None);
+    };
+    let media = body.durable_media.clone();
+    let builder = RestartBuilder {
+        prepared: prepared.duplicate()?,
+        inputs: inputs.clone(),
+        mode,
     };
     let mut session = open_prepared_epoch(prepared, inputs, mode, None)?;
-    if let Some(builder) = cycle {
-        let media = builder
-            .prepared
-            .resolved
-            .reference
-            .body
-            .durable_media
-            .clone();
-        let cycle = catalog_power_cycle(&session, "clocks".into(), &media, Box::new(builder))?
-            .with_logic_inputs(vec!["usb_cable".into()])
-            .with_switch("power_switch".into(), "ON".into());
-        session.configure_power_cycle(cycle)?;
-    }
+    let cycle = catalog_power_cycle(&session, supply, &media, Box::new(builder))?;
+    session.configure_power_cycle(cycle)?;
     Ok(session)
 }
 
@@ -1718,7 +1718,7 @@ fn open_prepared_epoch(
     prepared: Prepared,
     inputs: InputBytes,
     mode: Mode,
-    epoch: Option<(u64, Vec<u64>, [u8; 16])>,
+    epoch: Option<(u64, Vec<u64>, Vec<u8>)>,
 ) -> Result<Session, String> {
     // A browser allocates Wasm pages as they are first written: filling all of
     // DRAM makes every page resident, past a phone tab's memory. Browser boots
@@ -1891,7 +1891,9 @@ fn open_prepared_epoch(
             assets.insert("nand_image".into(), bytes);
         }
     }
-    if let Some((_, _, packet)) = &epoch {
+    if let Some((_, _, packet)) = &epoch
+        && !packet.is_empty()
+    {
         settings_packet(&mut devices, prepared.mcu.as_ref(), packet)?;
     }
     let graph = prepared.execution;
@@ -1924,16 +1926,29 @@ fn open_prepared_epoch(
     let resources = serde_json::from_value::<preparation::Spec>(scene.clone())
         .map_err(|e| e.to_string())?
         .build(&assets)?;
-    let built = plan.build(
+    let mut built = plan.build(
         resources,
         epoch.as_ref().map_or(0, |e| e.0),
         &mut RefuseAdapters,
     )?;
+    if let Some(supply) = &prepared.resolved.reference.body.power_supply
+        && let Some(clock) = &supply.hold_clock
+    {
+        use fujimod_emulator_devices::supply::SwitchSupply;
+        use std::sync::{Arc, Mutex};
+
+        let power = Arc::new(Mutex::new(SwitchSupply::default()));
+        built
+            .resources
+            .clock(clock)?
+            .attach_switch_supply(power.clone())?;
+        built
+            .resources
+            .register_power_supply(supply.resource.clone(), power)?;
+    }
     let bus = Bus::from_graph(mode, built.graph)?.shared;
     let mut options = factory::Options::new(prepared.execution_policy.engine);
-    if epoch.is_none()
-        && let Some(byte) = ram_fill
-    {
+    if let Some(byte) = ram_fill {
         options = options.with_ram_fill(byte);
     }
     if let Some((tick, counts, _)) = epoch {
