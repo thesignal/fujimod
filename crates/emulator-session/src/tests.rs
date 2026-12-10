@@ -116,7 +116,10 @@ fn card_session_with_power_alias_and_fill(
             (),
         )
         .unwrap();
-        clocks.output().attach_power(power).unwrap();
+        clocks.output().attach_power(power.clone()).unwrap();
+        resources
+            .register_power_supply("clocks".into(), power)
+            .unwrap();
         resources.clocks.insert("clocks".into(), clocks.output());
         bus.register(clock::BASE, 0x100, Box::new(clocks)).unwrap();
     }

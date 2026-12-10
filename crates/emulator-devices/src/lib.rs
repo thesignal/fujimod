@@ -24,6 +24,7 @@ pub mod record;
 pub mod signals;
 pub mod state;
 pub mod storage_reads;
+pub mod supply;
 #[doc(hidden)]
 pub mod test_host;
 pub mod work;

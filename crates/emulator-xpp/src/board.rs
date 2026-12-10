@@ -488,10 +488,8 @@ impl Built {
         definition: Value,
     ) -> Result<fujimod_emulator_session::Session, String> {
         use fujimod_emulator_exr2_resources::{Resources, Wire};
-        let mut resources = Resources {
-            encoders: self.encoders,
-            ..Default::default()
-        };
+        let mut resources = Resources::default();
+        resources.encoders = self.encoders;
         for (name, level, node) in self.inputs {
             if resources
                 .wires

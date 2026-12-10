@@ -59,7 +59,7 @@ The body's catalog record lists its nonvolatile media by resource name:
 
 - the cards,
 - the EXR II NAND,
-- the XP5 flash storage,
+- the XP5 and XP4 flash storage,
 - and any retained RAM ranges.
 
 `durable::Spec` is built from that list. `durable::Media` learns the flash
@@ -85,6 +85,7 @@ storage medium, using the same read as the run's flash read-back.
   body's catalog declares a power supply part and durable media:
   - the shared opener;
   - the XP5 opener (both the boot ROM start and the handover start);
+  - the XP4 application opener;
   - X-Processor Pro.
 - The firmware-id check is deleted.
 - A body that declares no supply opens without a power cycle, as now.
@@ -94,13 +95,11 @@ storage medium, using the same read as the run's flash read-back.
   - with the supply's retained state, from power-on.
 - An XP5 cold boot starts from the boot ROM. A handover cache would replay
   the previous flash contents, so it must not be used for a cold boot.
-- XP4 is not on `Session` yet (see `HOSTS.md`). It joins when it is ported.
-  Until then this design does not cover it.
 
 ### Rules
 
 - Device models consume registers, pins, inputs and virtual time only.
-- The XP5 and X-Processor Pro power parts are modeled from the register
+- The XP5, XP4 and X-Processor Pro power parts are modeled from the register
   traffic of a real power-down:
   - the writes after the firmware's last flash program, during a power
     switch OFF;
@@ -146,9 +145,15 @@ after each step. Keep the draft PR description current.
      cycle must survive.
    - Then show every XP5 body with a REC configuration powering off and back
      on. List any body that refuses, with the refused access.
-6. **X-Processor Pro.** Do the same as step 5 for the X-Pro3 path. A body
-   whose power-down write is not understood stays without a power cycle and
-   is listed with its refusal.
+6. **X-Processor Pro and XP4.**
+   - Do the same as step 5 for the X-Pro3 path.
+   - Implement `PowerSupply` on the XP4 checksum power SPI controller using
+     the X-S10 body's power register definitions. Retain XP4 flash storage
+     and provide a `ColdBoot` in the XP4 application opener.
+   - Prove XP4 on the X-T3 5.11 or X-S10, whichever reaches REC, using the
+     same OFF, saved setting, ON and REC checks as step 5.
+   - A body whose power-down write is not understood stays without a power
+     cycle and is listed with its refusal.
 7. **Hosts.**
    - Expose `powered_off`.
    - Check that the CLI, the desktop window and the browser binding switch a
@@ -163,5 +168,5 @@ after each step. Keep the draft PR description current.
    - Do not copy its code into this branch.
 10. **Publish.**
     - Open the PR as a draft with the first push.
-    - Mark it ready only after steps 1–8 pass on the latest main.
+    - Verify steps 1–8 on the latest main and leave the PR in draft.
     - Report each body's result, and every refusal with its address.
